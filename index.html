@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="A professional aerospace ground control station (GCS) single-page application for real-time telemetry monitoring, mission command execution, GPS tracking, and 3D orientation visualization of CanSat and CubeSat flights.">
+    <meta name="author" content="Antigravity GCS Systems">
+    <title>AERO-X Ground Control Station - Aerospace Mission Control Dashboard</title>
+    
+    <!-- External Stylesheets (Leaflet Map CSS) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" 
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+          
+    <!-- Application Stylesheet -->
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+    <!-- Header & Top Control Bar -->
+    <header>
+        <div class="logo-section">
+            <div class="logo-icon" aria-hidden="true"></div>
+            <h1>AERO-X GCS</h1>
+        </div>
+        
+        <!-- Controls & Port Config -->
+        <div class="control-bar">
+            <label for="select-telemetry-mode" class="status-label" style="margin-right: 4px; font-size: 0.65rem;">Source:</label>
+            <select id="select-telemetry-mode" title="Select telemetry input source mode">
+                <option value="simulation">SIMULATION MODE</option>
+                <option value="hardware">HARDWARE (SERIAL)</option>
+            </select>
+            
+            <button id="btn-toggle-telemetry" class="btn-success">Start Telemetry</button>
+            <button id="btn-sync-time" title="Synchronize mission clock with PC time">Sync PC Time</button>
+            <button id="btn-reset-packets" class="btn-danger" title="Flush all packet metrics and datasets">Reset Packets</button>
+        </div>
+
+        <div class="control-bar">
+            <button id="btn-export-csv" title="Download all logged packet telemetry as CSV">Export CSV</button>
+            <button id="btn-export-graph" title="Download all charts as PNG images">Export Graph</button>
+            <button id="btn-download-sample" class="btn-success" title="Download sample CSV template for hardware emulation">Download Sample</button>
+        </div>
+
+        <!-- Clocks -->
+        <div class="system-status">
+            <div class="status-item">
+                <span class="status-label">PC Clock</span>
+                <span id="pc-time" class="status-value">00:00:00</span>
+            </div>
+            <div class="status-item">
+                <span class="status-label">Mission Elapsed Time (MET)</span>
+                <span id="met-time" class="status-value met">00:00:00</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Grid Dashboard -->
+    <main class="dashboard-container">
+        
+        <!-- COLUMN 1: MISSION CONTROL, DIAGNOSTICS, VIDEO FEED -->
+        <aside class="column">
+            
+            <!-- Widget 1: Mission Control Commands -->
+            <section class="gcs-panel" style="flex: 1.2;">
+                <div class="panel-header">
+                    <h2 class="panel-title">Mission Command Module</h2>
+                </div>
+                <div class="panel-body mission-control-panel">
+                    <div class="command-grid">
+                        <div class="command-row">
+                            <div class="command-details">
+                                <span class="command-name">Payload Separation</span>
+                                <span class="tel-label">Ejection Pyro</span>
+                            </div>
+                            <span id="badge-separation" class="command-status-badge failed">Failed</span>
+                            <button id="btn-separation" class="btn-danger">Trigger</button>
+                        </div>
+                        
+                        <div class="command-row">
+                            <div class="command-details">
+                                <span class="command-name">Emergency Parachute</span>
+                                <span class="tel-label">Servo Release</span>
+                            </div>
+                            <span id="badge-parachute" class="command-status-badge failed">Failed</span>
+                            <button id="btn-parachute" class="btn-danger">Deploy</button>
+                        </div>
+
+                        <div class="command-row">
+                            <div class="command-details">
+                                <span class="command-name">Redundant Transponder</span>
+                                <span class="tel-label">Auxiliary Comm Link</span>
+                            </div>
+                            <span id="badge-redundant" class="command-status-badge failed">Failed</span>
+                            <button id="btn-redundant">Activate</button>
+                        </div>
+                    </div>
+                    
+                    <!-- Scrolling log output -->
+                    <div id="cmd-terminal-logs" class="log-terminal" aria-label="Command console log output">
+                        <!-- Filled by Javascript logMessage -->
+                    </div>
+                </div>
+            </section>
+
+            <!-- Widget 2: Diagnostics & 4-Digit Error System -->
+            <section class="gcs-panel" style="flex: 0.8;">
+                <div class="panel-header">
+                    <h2 class="panel-title">Diagnostic Register</h2>
+                </div>
+                <div class="panel-body error-monitor-panel">
+                    <div class="error-code-display">
+                        <span class="error-code-label">SYSTEM STATE REG:</span>
+                        <span id="error-code-val" class="error-code-val">0000</span>
+                    </div>
+                    <div class="error-indicators">
+                        <div class="error-led-card">
+                            <div id="led-descent" class="led-light"></div>
+                            <span class="led-label">Descent Rate</span>
+                        </div>
+                        <div class="error-led-card">
+                            <div id="led-gps" class="led-light"></div>
+                            <span class="led-label">GPS Conn</span>
+                        </div>
+                        <div class="error-led-card">
+                            <div id="led-separation" class="led-light"></div>
+                            <span class="led-label">Separation</span>
+                        </div>
+                        <div class="error-led-card">
+                            <div id="led-parachute" class="led-light"></div>
+                            <span class="led-label">Emergency Parachute</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Widget 3: Live Video Streaming Feed -->
+            <section class="gcs-panel" style="flex: 1.1;">
+                <div class="panel-header">
+                    <h2 class="panel-title">Payload Video stream</h2>
+                </div>
+                <div class="panel-body video-container">
+                    <div class="video-feed-wrapper">
+                        <!-- Real camera display tag -->
+                        <video id="camera-video" autoplay playsinline muted></video>
+                        
+                        <!-- Fallback visual telemetry radar graphic canvas -->
+                        <canvas id="camera-placeholder-canvas"></canvas>
+                        
+                        <div class="camera-hud">
+                            <span id="camera-status-hud" class="hud-indicator inactive">Cam: Standby</span>
+                            <span class="hud-indicator inactive" style="font-family: monospace;">FHD 1080P</span>
+                        </div>
+                    </div>
+                    <div class="video-controls">
+                        <select id="camera-select" title="Select video capture hardware input">
+                            <option value="">Querying input devices...</option>
+                        </select>
+                        <button id="btn-start-camera" class="btn-success">Start Stream</button>
+                        <button id="btn-stop-camera" class="btn-danger" disabled>Stop</button>
+                    </div>
+                </div>
+            </section>
+        </aside>
+
+        <!-- COLUMN 2: REAL-TIME TELEMETRY CARDS & LIVE GPS TRACKING MAP -->
+        <main class="column center-column">
+            
+            <!-- Section A: Telemetry Readouts Grouped -->
+            <div class="telemetry-grouped-container">
+                <div class="telemetry-group-section">
+                    <h3 class="telemetry-section-header">Container Telemetry</h3>
+                    <div class="telemetry-grid" aria-label="Realtime container telemetry readouts">
+                        <!-- Card 1: Packet Count -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Packet Count</span>
+                            <div class="tel-value-container">
+                                <span id="tel-packet-count" class="tel-value">0</span>
+                                <span class="tel-unit">#</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 2: Mission Time -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Mission Time</span>
+                            <div class="tel-value-container">
+                                <span id="tel-met" class="tel-value">00:00:00</span>
+                                <span class="tel-unit">MET</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 3: Altitude -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Altitude</span>
+                            <div class="tel-value-container">
+                                <span id="tel-altitude" class="tel-value">0.0</span>
+                                <span class="tel-unit">m</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 4: Pressure -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Baro Pressure</span>
+                            <div class="tel-value-container">
+                                <span id="tel-pressure" class="tel-value">0.0</span>
+                                <span class="tel-unit">hPa</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 5: Temperature -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Temperature</span>
+                            <div class="tel-value-container">
+                                <span id="tel-temp" class="tel-value">0.0</span>
+                                <span class="tel-unit">°C</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 6: Battery Voltage -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Battery Voltage</span>
+                            <div class="tel-value-container">
+                                <span id="tel-battery" class="tel-value">0.00</span>
+                                <span class="tel-unit">V</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 7: Descent Rate -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Descent Rate</span>
+                            <div class="tel-value-container">
+                                <span id="tel-descent-rate" class="tel-value">0.0</span>
+                                <span class="tel-unit">m/s</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 8: Signal Strength -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Comm RSSI</span>
+                            <div class="tel-value-container">
+                                <span id="tel-rssi" class="tel-value">-00</span>
+                                <span class="tel-unit">dBm</span>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+
+                <div class="telemetry-group-section">
+                    <h3 class="telemetry-section-header">Payload Telemetry</h3>
+                    <div class="telemetry-grid" aria-label="Realtime payload telemetry readouts">
+                        <!-- Card 9: GPS Latitude -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">GPS Latitude</span>
+                            <div class="tel-value-container">
+                                <span id="tel-latitude" class="tel-value">0.00000</span>
+                                <span class="tel-unit">°N</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 10: GPS Longitude -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">GPS Longitude</span>
+                            <div class="tel-value-container">
+                                <span id="tel-longitude" class="tel-value">0.00000</span>
+                                <span class="tel-unit">°E</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 11: Roll -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Euler Roll</span>
+                            <div class="tel-value-container">
+                                <span id="tel-roll" class="tel-value">0.0</span>
+                                <span class="tel-unit">°</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 12: Pitch -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Euler Pitch</span>
+                            <div class="tel-value-container">
+                                <span id="tel-pitch" class="tel-value">0.0</span>
+                                <span class="tel-unit">°</span>
+                            </div>
+                        </article>
+
+                        <!-- Card 13: Yaw -->
+                        <article class="telemetry-card">
+                            <span class="tel-label">Euler Yaw</span>
+                            <div class="tel-value-container">
+                                <span id="tel-yaw" class="tel-value">0.0</span>
+                                <span class="tel-unit">°</span>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section B: GPS Map Tracking Panel -->
+            <section class="gcs-panel" style="grid-row: span 2; position: relative;">
+                <div class="panel-header">
+                    <h2 class="panel-title">Mission Path Mapping & Trajectory</h2>
+                </div>
+                <div class="panel-body" style="padding: 0; position: relative;">
+                    <!-- Leaflet map container -->
+                    <div id="gps-map"></div>
+                </div>
+            </section>
+        </main>
+
+        <!-- COLUMN 3: 3D ORIENTATION FRAME & DYNAMIC GRAPHS -->
+        <aside class="column">
+            
+            <!-- Widget 4: Three.js Orientation Space -->
+            <section class="gcs-panel" style="flex: 1.2;">
+                <div class="panel-header">
+                    <h2 class="panel-title">3D Orientation Visualizer</h2>
+                </div>
+                <div class="panel-body orientation-container" style="padding: 0;">
+                    <!-- 3D Canvas element viewport -->
+                    <div id="canvas-3d"></div>
+                    
+                    <div class="orientation-readout">
+                        <div class="orient-item">
+                            <span class="orient-label">Roll</span>
+                            <div id="orient-roll-val" class="orient-val">0.0°</div>
+                        </div>
+                        <div class="orient-item">
+                            <span class="orient-label">Pitch</span>
+                            <div id="orient-pitch-val" class="orient-val">0.0°</div>
+                        </div>
+                        <div class="orient-item">
+                            <span class="orient-label">Yaw</span>
+                            <div id="orient-yaw-val" class="orient-val">0.0°</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Widget 5: Scrolling Time-Series Graphs (Chart.js) -->
+            <section class="gcs-panel" style="flex: 1.8;">
+                <div class="panel-header">
+                    <h2 class="panel-title">Realtime Graph telemetry</h2>
+                </div>
+                <div class="panel-body charts-grid-container">
+                    
+                    <!-- Graph A: Altitude -->
+                    <div class="chart-wrapper chart-wrapper-full">
+                        <span class="chart-title">Altitude vs Time</span>
+                        <div class="chart-canvas-container">
+                            <canvas id="chart-altitude"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Graph B: Temperature -->
+                    <div class="chart-wrapper">
+                        <span class="chart-title">Temp vs Time</span>
+                        <div class="chart-canvas-container">
+                            <canvas id="chart-temp"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Graph C: Pressure -->
+                    <div class="chart-wrapper">
+                        <span class="chart-title">Press vs Time</span>
+                        <div class="chart-canvas-container">
+                            <canvas id="chart-pressure"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Graph D: Battery -->
+                    <div class="chart-wrapper">
+                        <span class="chart-title">Battery vs Time</span>
+                        <div class="chart-canvas-container">
+                            <canvas id="chart-battery"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Graph E: Descent Rate -->
+                    <div class="chart-wrapper">
+                        <span class="chart-title">Descent Rate vs Time</span>
+                        <div class="chart-canvas-container">
+                            <canvas id="chart-descent"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </main>
+
+    <!-- CDN Dependencies -->
+    <!-- 1. Leaflet JS for Maps -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" 
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    
+    <!-- 2. Chart.js for Graphs -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- 3. Three.js for 3D Viewport -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 4. Three.js OrbitControls addon helper -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <!-- Application Script Bundles -->
+    <script src="js/telemetry.js"></script>
+    <script src="js/charts.js"></script>
+    <script src="js/map.js"></script>
+    <script src="js/orientation.js"></script>
+    <script src="js/video.js"></script>
+    <script src="js/export.js"></script>
+    <script src="js/app.js"></script>
+
+</body>
+</html>
